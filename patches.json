@@ -1,0 +1,9 @@
+[
+    {
+        "id": "sidebar-rows",
+        "description": "Ruft nach dem Aufbau der Freundesliste (Sidebar) window.__vrcxModsHooks.sidebarRows auf. Fehlt der Hook, bleibt alles wie bei VRCX.",
+        "contains": "key:`active-header`",
+        "find": "(?<all>(?<online>[\\w$]+)\\.value\\.length&&(?<rows>[\\w$]+)\\.push\\((?<toggle>[\\w$]+)\\(\\{key:`online-header`[\\s\\S]{0,1500}?\\k<rows>\\.push\\((?<friend>[\\w$]+)\\((?<v>[\\w$]+),`offline:\\$\\{\\k<v>\\?\\.id\\?\\?[\\w$]+\\}`\\)\\)\\}\\),)\\k<rows>\\}\\)",
+        "replace": "${all}(globalThis.__vrcxModsHooks?.sidebarRows?.(${rows},{toggle:${toggle},friend:${friend},online:${online}})??${rows})})"
+    }
+]
