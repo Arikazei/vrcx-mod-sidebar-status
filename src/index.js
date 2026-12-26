@@ -1,7 +1,7 @@
-import { buildStatusRows, countAvailable, formatCount, isPerfLimited, isPrivateLocation, locationOf, statusOf, STATUS } from './rows.js';
+﻿import { buildStatusRows, countAvailable, formatCount, isPerfLimited, isPrivateLocation, locationOf, statusOf, STATUS } from './rows.js';
 import { createPerfCache } from './perf.js';
 
-export const MOD_VERSION = '0.2.0';
+export const MOD_VERSION = '0.2.1';
 const STORE_KEY = 'vrcxMods.sidebarStatus';
 
 /**
@@ -64,7 +64,7 @@ export default {
             {
                 id: 'private-green',
                 key: 'hidePrivateGreen',
-                label: de ? 'Grüne auf Privat ausblenden' : 'Hide Online in private'
+                label: de ? 'GrÃ¼ne auf Privat ausblenden' : 'Hide Online in private'
             },
             {
                 id: 'perf-limit',
@@ -162,22 +162,55 @@ export default {
             btn.querySelectorAll('[data-state]').forEach((n) => n.setAttribute('data-state', s));
         };
 
-        const findField = (label) => {
-            if (!label) return null;
-            for (const field of document.querySelectorAll('[data-slot="field"]')) {
-                if (field.getAttribute('data-vrcx-mods')) continue;
-                const sw = field.querySelector('[role="switch"]');
-                if (!sw) continue;
-                const text = field.querySelector('[data-slot="field-label"]')?.textContent?.trim();
-                if (text === label || sw.getAttribute('aria-label') === label) return field;
+        // Feste Fallbacks, falls VRCXs Uebersetzung von aussen nicht erreichbar ist
+        const FALLBACK = {
+            'side_panel.settings.group_by_instance': ['Group by Instance', 'Nach Instanz gruppieren'],
+            'side_panel.settings.same_instance_above_favorites': ['Prioritize Same Instance']
+        };
+        const labelsFor = (key) => [t(key), ...(FALLBACK[key] || [])].filter(Boolean).map((x) => x.trim());
+
+        /** Zeile mit Schalter, deren Beschriftung passt - robust gegen andere data-slot-Namen. */
+        const fieldRows = () => {
+            const out = [];
+            for (const sw of document.querySelectorAll('[role="switch"]')) {
+                const field = sw.closest('[data-slot="field"], [role="group"]') || sw.parentElement;
+                if (!field || field.closest('[data-vrcx-mods^="sidebarstatus"]')) continue;
+                out.push({ field, sw, text: (field.textContent || '').trim(), aria: sw.getAttribute('aria-label') || '' });
+            }
+            return out;
+        };
+
+        const findField = (key) => {
+            const wanted = labelsFor(key);
+            if (!wanted.length) return null;
+            for (const r of fieldRows()) {
+                if (wanted.includes(r.text) || wanted.includes(r.aria.trim())) return r.field;
             }
             return null;
+        };
+
+        let diagDone = false;
+        const diagnose = () => {
+            if (diagDone) return;
+            const rows = fieldRows();
+            if (rows.length < 3) return; // Menue nicht offen
+            diagDone = true;
+            ctx.warn(
+                'Zahnrad-Menue erkannt, aber "Group by Instance" nicht gefunden. Gesucht:',
+                JSON.stringify(labelsFor('side_panel.settings.group_by_instance')),
+                'Gefunden:',
+                JSON.stringify(rows.map((r) => r.text || r.aria))
+            );
         };
 
         const makeSwitch = (base, def) => {
             const el = base.cloneNode(true);
             el.setAttribute('data-vrcx-mods', `sidebarstatus-${def.id}`);
-            const labelEl = el.querySelector('[data-slot="field-label"]');
+            const labelEl =
+                el.querySelector('[data-slot="field-label"], label') ||
+                [...el.querySelectorAll('*')].find(
+                    (n) => !n.closest('[role="switch"]') && n.children.length === 0 && n.textContent.trim()
+                );
             if (labelEl) {
                 labelEl.textContent = def.label;
                 labelEl.removeAttribute('for'); // zeigte sonst auf VRCXs Original-Schalter
@@ -197,9 +230,9 @@ export default {
         };
 
         const injectSwitch = () => {
-            const base = findField(t('side_panel.settings.group_by_instance'));
-            if (!base) return;
-            let after = findField(t('side_panel.settings.same_instance_above_favorites')) || base;
+            const base = findField('side_panel.settings.group_by_instance');
+            if (!base) return diagnose();
+            let after = findField('side_panel.settings.same_instance_above_favorites') || base;
             const container = after.parentElement;
 
             for (const def of switches) {
