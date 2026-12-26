@@ -1,6 +1,6 @@
 {
     "name": "vrcx-mod-sidebar-status",
-    "version": "0.2.1",
+    "version": "0.3.0",
     "description": "VRCX-Mod: Ask Me / Do Not Disturb als eigene Gruppen in der Freundesliste, Zaehler Online+Join Me",
     "type": "module",
     "scripts": {

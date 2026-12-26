@@ -64,17 +64,23 @@ const isFriendRow = (row) => row?.type === 'friend-item';
 /**
  * @param {Array} rows   VRCXs Zeilen
  * @param {{toggle: Function, friend: Function, online: {value: Array}}} kit
- * @param {{enabled: boolean, askCollapsed: boolean, busyCollapsed: boolean}} state
- * @param {{askMe: string, busy: string, onToggleAsk: Function, onToggleBusy: Function,
- *          hide?: Function, filtering?: boolean}} opts
+ * @param {{enabled: boolean, groupPrivate: boolean, askCollapsed: boolean,
+ *          busyCollapsed: boolean, privCollapsed: boolean}} state
+ *   enabled = Ask Me / DND als Gruppen, groupPrivate = Gruen/Blau in privaten
+ *   Instanzen als eigene Gruppe "Private"
+ * @param {{askMe: string, busy: string, priv: string, onToggleAsk: Function,
+ *          onToggleBusy: Function, onTogglePriv: Function,
+ *          hide?: Function, filtering?: boolean, hideInstance?: Function}} opts
  *   hide(friend) -> true blendet den Freund in Online, Favoriten und den
- *   Status-Gruppen aus (nicht in "Same Instance", Active, Offline).
+ *   Status-Gruppen aus; hideInstance(tag, friends) blendet ganze Instanzen in
+ *   "Same Instance" aus.
  */
 export function buildStatusRows(rows, kit, state, opts) {
     if (!Array.isArray(rows)) return rows;
     const groups = !!state?.enabled;
+    const privGroup = !!state?.groupPrivate;
     const filtering = !!opts?.filtering && typeof opts.hide === 'function';
-    if (!groups && !filtering) return rows;
+    if (!groups && !privGroup && !filtering) return rows;
 
     const hide = filtering ? opts.hide : () => false;
     const list = Array.isArray(kit?.online?.value) ? kit.online.value : [];
@@ -82,15 +88,17 @@ export function buildStatusRows(rows, kit, state, opts) {
 
     const ask = [];
     const busy = [];
+    const priv = [];
     const rest = [];
     for (const f of visible) {
         const s = statusOf(f);
         if (groups && s === STATUS.askMe) ask.push(f);
         else if (groups && s === STATUS.busy) busy.push(f);
+        else if (privGroup && (s === STATUS.green || s === STATUS.blue) && isPrivateLocation(f)) priv.push(f);
         else rest.push(f);
     }
     // Nichts zu tun? Dann VRCXs Original unveraendert zurueck
-    if (!ask.length && !busy.length && visible.length === list.length && !filtering) return rows;
+    if (!ask.length && !busy.length && !priv.length && !filtering) return rows;
 
     const extra = () => {
         const out = [];
@@ -100,6 +108,7 @@ export function buildStatusRows(rows, kit, state, opts) {
             if (collapsed) return;
             members.forEach((f, i) => out.push(kit.friend(f, `${key}:${f?.id ?? i}`)));
         };
+        section('mods-private', opts.priv, priv, state.privCollapsed, opts.onTogglePriv);
         section('mods-askme', opts.askMe, ask, state.askCollapsed, opts.onToggleAsk);
         section('mods-busy', opts.busy, busy, state.busyCollapsed, opts.onToggleBusy);
         return out;
@@ -126,14 +135,60 @@ export function buildStatusRows(rows, kit, state, opts) {
         }
 
         if (!inserted && (key === 'active-header' || key === 'offline-header')) {
-            if (groups) result.push(...extra());
+            if (groups || privGroup) result.push(...extra());
             inserted = true;
         }
         result.push(row);
     }
-    if (!inserted && groups) result.push(...extra());
+    if (!inserted && (groups || privGroup)) result.push(...extra());
 
-    return vipRemoved ? recountFavorites(result) : result;
+    let out = vipRemoved ? recountFavorites(result) : result;
+    if (filtering && typeof opts.hideInstance === 'function') out = filterInstances(out, opts.hideInstance);
+    return out;
+}
+
+/**
+ * "Same Instance": ganze Instanz-Bloecke (Kopf + Freunde) entfernen, wenn
+ * hideInstance(tag, friends) true liefert. Der Zaehler der Gruppe ist bei VRCX
+ * die Anzahl der Instanzen. Eingeklappt gibt es keine Bloecke - dann bleibt alles.
+ */
+export function filterInstances(rows, hideInstance) {
+    const headIdx = rows.findIndex((r) => r?.key === 'same-instance-header');
+    if (headIdx < 0 || !rows[headIdx].expanded) return rows;
+
+    const out = [];
+    let removed = 0;
+    let kept = 0;
+    let i = 0;
+    while (i < rows.length) {
+        const row = rows[i];
+        if (row?.type !== 'instance-header') {
+            out.push(row);
+            i++;
+            continue;
+        }
+        const prefix = `${row.key}:`;
+        let j = i + 1;
+        const friends = [];
+        while (j < rows.length && isFriendRow(rows[j]) && String(rows[j].key ?? '').startsWith(prefix)) {
+            friends.push(rows[j].friend);
+            j++;
+        }
+        const tag = String(row.key).slice('instance:'.length);
+        if (hideInstance(tag, friends)) {
+            removed++;
+        } else {
+            kept++;
+            for (let k = i; k < j; k++) out.push(rows[k]);
+        }
+        i = j;
+    }
+    if (!removed) return rows;
+
+    const idx = out.findIndex((r) => r?.key === 'same-instance-header');
+    if (kept === 0) out.splice(idx, 1);
+    else out[idx] = { ...out[idx], count: kept };
+    return out;
 }
 
 /**

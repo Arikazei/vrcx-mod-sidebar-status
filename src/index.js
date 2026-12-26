@@ -1,7 +1,7 @@
-﻿import { buildStatusRows, countAvailable, formatCount, isPerfLimited, isPrivateLocation, locationOf, statusOf, STATUS } from './rows.js';
+import { buildStatusRows, countAvailable, formatCount, isPerfLimited, locationOf } from './rows.js';
 import { createPerfCache } from './perf.js';
 
-export const MOD_VERSION = '0.2.1';
+export const MOD_VERSION = '0.3.0';
 const STORE_KEY = 'vrcxMods.sidebarStatus';
 
 /**
@@ -9,8 +9,9 @@ const STORE_KEY = 'vrcxMods.sidebarStatus';
  *  - Zaehler im Freunde-Tab: (Online+Join Me / online / gesamt)
  *  - Ask Me und Do Not Disturb als eigene Gruppen ueber "Active"
  *    (braucht den Hook, den der Launcher in VRCXs JS setzt)
- *  - Filter: gruene Freunde in privaten Instanzen ausblenden, Instanzen mit
- *    Avatar-Limit Poor oder strenger ausblenden
+ *  - Gruen/Blau in privaten Instanzen als eigene Gruppe "Private"
+ *  - Filter: Instanzen mit Avatar-Limit Poor oder strenger ausblenden
+ *    (Online, Favoriten, Status-Gruppen und "Same Instance")
  *  - Schalter dafuer im Zahnrad-Menue der Freundesliste
  */
 export default {
@@ -29,7 +30,8 @@ export default {
             enabled: saved.enabled ?? true,
             askCollapsed: !!saved.askCollapsed,
             busyCollapsed: !!saved.busyCollapsed,
-            hidePrivateGreen: !!saved.hidePrivateGreen,
+            groupPrivate: saved.groupPrivate ?? !!saved.hidePrivateGreen,
+            privCollapsed: !!saved.privCollapsed,
             hidePerfLimited: !!saved.hidePerfLimited,
             perf: {}
         };
@@ -39,22 +41,37 @@ export default {
                 enabled: state.enabled,
                 askCollapsed: state.askCollapsed,
                 busyCollapsed: state.busyCollapsed,
-                hidePrivateGreen: state.hidePrivateGreen,
+                groupPrivate: state.groupPrivate,
+                privCollapsed: state.privCollapsed,
                 hidePerfLimited: state.hidePerfLimited
             });
         const perf = createPerfCache(ctx, state.perf);
 
+        /** Meine eigene Instanz wird nie ausgeblendet - da bin ich ja schon drin. */
+        const myLocations = () => {
+            const u = ctx.stores.user?.currentUser;
+            return [u?.$locationTag, u?.$travelingToLocation, u?.location].filter(Boolean);
+        };
+        const limited = (tag) => {
+            if (!tag || myLocations().includes(tag)) return false;
+            return isPerfLimited(perf.rankOf(tag));
+        };
+
         /** Wer wird in Online, Favoriten und den Status-Gruppen ausgeblendet? */
-        const hide = (f) => {
-            if (state.hidePrivateGreen && statusOf(f) === STATUS.green && isPrivateLocation(f)) return true;
-            if (state.hidePerfLimited && isPerfLimited(perf.rankOf(locationOf(f)))) return true;
-            return false;
+        const hide = (f) => state.hidePerfLimited && limited(locationOf(f));
+
+        /** Ganze Instanz in "Same Instance" ausblenden? */
+        const hideInstance = (tag, friends) => {
+            if (!state.hidePerfLimited) return false;
+            const t = tag && tag.startsWith('wrld_') ? tag : locationOf(friends[0]);
+            return limited(t);
         };
 
         const de = (document.documentElement.lang || '').startsWith('de');
         const labels = {
             askMe: 'Ask Me',
             busy: 'Do Not Disturb',
+            priv: de ? 'Privat' : 'Private',
             toggle: de ? 'Ask Me / DND gruppieren' : 'Group Ask Me / DND'
         };
 
@@ -62,9 +79,9 @@ export default {
         const switches = [
             { id: 'groups', key: 'enabled', label: labels.toggle },
             {
-                id: 'private-green',
-                key: 'hidePrivateGreen',
-                label: de ? 'GrÃ¼ne auf Privat ausblenden' : 'Hide Online in private'
+                id: 'private-group',
+                key: 'groupPrivate',
+                label: de ? 'Privat (Grün/Blau) gruppieren' : 'Group private Online / Join Me'
             },
             {
                 id: 'perf-limit',
@@ -83,8 +100,14 @@ export default {
                 return buildStatusRows(rows, kit, state, {
                     askMe: labels.askMe,
                     busy: labels.busy,
-                    filtering: state.hidePrivateGreen || state.hidePerfLimited,
+                    priv: labels.priv,
+                    filtering: state.hidePerfLimited,
                     hide,
+                    hideInstance,
+                    onTogglePriv: () => {
+                        state.privCollapsed = !state.privCollapsed;
+                        persist();
+                    },
                     onToggleAsk: () => {
                         state.askCollapsed = !state.askCollapsed;
                         persist();
@@ -259,7 +282,7 @@ export default {
 
         ctx.log(
             `Sidebar Status ${MOD_VERSION} aktiv (Gruppen ${state.enabled ? 'an' : 'aus'}, ` +
-                `Privat-Filter ${state.hidePrivateGreen ? 'an' : 'aus'}, Limit-Filter ${state.hidePerfLimited ? 'an' : 'aus'})`
+                `Privat-Gruppe ${state.groupPrivate ? 'an' : 'aus'}, Limit-Filter ${state.hidePerfLimited ? 'an' : 'aus'})`
         );
     }
 };

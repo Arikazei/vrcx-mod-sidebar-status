@@ -20,12 +20,53 @@ const off = { enabled: false };
 
 const privGreen = (fr) => fr.ref.status === 'active' && isPrivateLocation(fr);
 
-test('gruene in privat verschwinden aus Online, blaue in privat bleiben', () => {
-    const online = [f('a', 'active', 'private'), f('b', 'active'), f('c', 'join me', 'private')];
-    const rows = [header('online-header', 3), ...online.map((x) => row('online', x)), header('active-header', 0)];
-    const out = buildStatusRows(rows, kit(online), off, opts(privGreen));
-    assert.deepEqual(out.map((r) => r.key), ['online-header', 'online:b', 'online:c', 'active-header']);
-    assert.equal(out[0].count, 2);
+test('Gruen und Blau in privat landen in eigener Gruppe "Private", Ask Me bleibt Ask Me', () => {
+    const online = [
+        f('a', 'active', 'private'),
+        f('b', 'active'),
+        f('c', 'join me', 'private'),
+        f('d', 'ask me', 'private')
+    ];
+    const rows = [header('online-header', 4), ...online.map((x) => row('online', x)), header('active-header', 0)];
+    const out = buildStatusRows(rows, kit(online), { enabled: true, groupPrivate: true }, {
+        askMe: 'Ask Me',
+        busy: 'Do Not Disturb',
+        priv: 'Private'
+    });
+    assert.deepEqual(out.map((r) => r.key), [
+        'online-header',
+        'online:b',
+        'mods-private-header',
+        'mods-private:a',
+        'mods-private:c',
+        'mods-askme-header',
+        'mods-askme:d',
+        'active-header'
+    ]);
+    assert.equal(out[0].count, 1);
+    assert.equal(out[2].label, 'Private');
+});
+
+test('Same Instance: begrenzte Instanz faellt samt Freunden weg, Zaehler = Instanzen', () => {
+    const a = f('a', 'active', 'wrld_lim:1');
+    const b = f('b', 'active', 'wrld_ok:2');
+    const rows = [
+        header('same-instance-header', 2),
+        { type: 'instance-header', key: 'instance:wrld_lim:1', count: 1 },
+        row('instance:wrld_lim:1', a),
+        { type: 'instance-header', key: 'instance:wrld_ok:2', count: 1 },
+        row('instance:wrld_ok:2', b),
+        header('active-header', 0)
+    ];
+    const hideInstance = (tag) => tag === 'wrld_lim:1';
+    const out = buildStatusRows(rows, kit([]), off, { ...opts(() => false), hideInstance });
+    assert.deepEqual(out.map((r) => r.key), [
+        'same-instance-header',
+        'instance:wrld_ok:2',
+        'instance:wrld_ok:2:b',
+        'active-header'
+    ]);
+    assert.equal(out[0].count, 1);
 });
 
 test('Favoriten mit Untergruppen: Zaehler stimmen, leere Untergruppe faellt weg', () => {
