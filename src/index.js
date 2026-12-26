@@ -1,6 +1,7 @@
-import { buildStatusRows, countAvailable, formatCount } from './rows.js';
+import { buildStatusRows, countAvailable, formatCount, isPerfLimited, isPrivateLocation, locationOf, statusOf, STATUS } from './rows.js';
+import { createPerfCache } from './perf.js';
 
-export const MOD_VERSION = '0.1.0';
+export const MOD_VERSION = '0.2.0';
 const STORE_KEY = 'vrcxMods.sidebarStatus';
 
 /**
@@ -8,6 +9,8 @@ const STORE_KEY = 'vrcxMods.sidebarStatus';
  *  - Zaehler im Freunde-Tab: (Online+Join Me / online / gesamt)
  *  - Ask Me und Do Not Disturb als eigene Gruppen ueber "Active"
  *    (braucht den Hook, den der Launcher in VRCXs JS setzt)
+ *  - Filter: gruene Freunde in privaten Instanzen ausblenden, Instanzen mit
+ *    Avatar-Limit Poor oder strenger ausblenden
  *  - Schalter dafuer im Zahnrad-Menue der Freundesliste
  */
 export default {
@@ -25,11 +28,28 @@ export default {
         friendStore.__vrcxModsSidebarStatus = {
             enabled: saved.enabled ?? true,
             askCollapsed: !!saved.askCollapsed,
-            busyCollapsed: !!saved.busyCollapsed
+            busyCollapsed: !!saved.busyCollapsed,
+            hidePrivateGreen: !!saved.hidePrivateGreen,
+            hidePerfLimited: !!saved.hidePerfLimited,
+            perf: {}
         };
         const state = friendStore.__vrcxModsSidebarStatus; // reaktiver Proxy von VRCX
         const persist = () =>
-            save({ enabled: state.enabled, askCollapsed: state.askCollapsed, busyCollapsed: state.busyCollapsed });
+            save({
+                enabled: state.enabled,
+                askCollapsed: state.askCollapsed,
+                busyCollapsed: state.busyCollapsed,
+                hidePrivateGreen: state.hidePrivateGreen,
+                hidePerfLimited: state.hidePerfLimited
+            });
+        const perf = createPerfCache(ctx, state.perf);
+
+        /** Wer wird in Online, Favoriten und den Status-Gruppen ausgeblendet? */
+        const hide = (f) => {
+            if (state.hidePrivateGreen && statusOf(f) === STATUS.green && isPrivateLocation(f)) return true;
+            if (state.hidePerfLimited && isPerfLimited(perf.rankOf(locationOf(f)))) return true;
+            return false;
+        };
 
         const de = (document.documentElement.lang || '').startsWith('de');
         const labels = {
@@ -37,6 +57,21 @@ export default {
             busy: 'Do Not Disturb',
             toggle: de ? 'Ask Me / DND gruppieren' : 'Group Ask Me / DND'
         };
+
+        // Schalter im Zahnrad-Menue, in dieser Reihenfolge
+        const switches = [
+            { id: 'groups', key: 'enabled', label: labels.toggle },
+            {
+                id: 'private-green',
+                key: 'hidePrivateGreen',
+                label: de ? 'Grüne auf Privat ausblenden' : 'Hide Online in private'
+            },
+            {
+                id: 'perf-limit',
+                key: 'hidePerfLimited',
+                label: de ? 'Instanzen mit Avatar-Limit ausblenden' : 'Hide avatar-limited instances'
+            }
+        ];
 
         // ----------------------------------------------------- Listen-Hook
         let hookSeen = false;
@@ -48,6 +83,8 @@ export default {
                 return buildStatusRows(rows, kit, state, {
                     askMe: labels.askMe,
                     busy: labels.busy,
+                    filtering: state.hidePrivateGreen || state.hidePerfLimited,
+                    hide,
                     onToggleAsk: () => {
                         state.askCollapsed = !state.askCollapsed;
                         persist();
@@ -137,35 +174,40 @@ export default {
             return null;
         };
 
+        const makeSwitch = (base, def) => {
+            const el = base.cloneNode(true);
+            el.setAttribute('data-vrcx-mods', `sidebarstatus-${def.id}`);
+            const labelEl = el.querySelector('[data-slot="field-label"]');
+            if (labelEl) {
+                labelEl.textContent = def.label;
+                labelEl.removeAttribute('for'); // zeigte sonst auf VRCXs Original-Schalter
+            }
+            el.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+            const btn = el.querySelector('[role="switch"]');
+            btn.setAttribute('aria-label', def.label);
+            btn.addEventListener('click', (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                state[def.key] = !state[def.key];
+                persist();
+                setSwitch(btn, state[def.key]);
+            });
+            setSwitch(btn, !!state[def.key]);
+            return el;
+        };
+
         const injectSwitch = () => {
             const base = findField(t('side_panel.settings.group_by_instance'));
             if (!base) return;
-            const after = findField(t('side_panel.settings.same_instance_above_favorites')) || base;
+            let after = findField(t('side_panel.settings.same_instance_above_favorites')) || base;
             const container = after.parentElement;
-            let ours = container.querySelector(':scope > [data-vrcx-mods="sidebarstatus"]');
 
-            if (!ours) {
-                ours = base.cloneNode(true);
-                ours.setAttribute('data-vrcx-mods', 'sidebarstatus');
-                const labelEl = ours.querySelector('[data-slot="field-label"]');
-                if (labelEl) {
-                    labelEl.textContent = labels.toggle;
-                    labelEl.removeAttribute('for'); // zeigte sonst auf VRCXs Original-Schalter
-                }
-                ours.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
-                const btn = ours.querySelector('[role="switch"]');
-                btn.setAttribute('aria-label', labels.toggle);
-                btn.removeAttribute('id');
-                btn.addEventListener('click', (ev) => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    state.enabled = !state.enabled;
-                    persist();
-                    setSwitch(btn, state.enabled);
-                });
-                setSwitch(btn, state.enabled);
+            for (const def of switches) {
+                let el = container.querySelector(`:scope > [data-vrcx-mods="sidebarstatus-${def.id}"]`);
+                if (!el) el = makeSwitch(base, def);
+                if (after.nextElementSibling !== el) after.after(el);
+                after = el;
             }
-            if (after.nextElementSibling !== ours) after.after(ours);
         };
 
         let pending = false;
@@ -182,7 +224,10 @@ export default {
             });
         }).observe(document.body, { childList: true, subtree: true });
 
-        ctx.log(`Sidebar Status ${MOD_VERSION} aktiv (Gruppen ${state.enabled ? 'an' : 'aus'})`);
+        ctx.log(
+            `Sidebar Status ${MOD_VERSION} aktiv (Gruppen ${state.enabled ? 'an' : 'aus'}, ` +
+                `Privat-Filter ${state.hidePrivateGreen ? 'an' : 'aus'}, Limit-Filter ${state.hidePerfLimited ? 'an' : 'aus'})`
+        );
     }
 };
 
